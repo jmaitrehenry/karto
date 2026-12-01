@@ -13,7 +13,10 @@ use k8s_openapi::{
     apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition,
 };
 use kube::{
-    api::{Api, ApiResource, AttachParams, DynamicObject, ListParams, LogParams, ResourceExt, TerminalSize},
+    api::{
+        Api, ApiResource, AttachParams, DynamicObject, ListParams, LogParams, ResourceExt,
+        TerminalSize,
+    },
     config::{KubeConfigOptions, Kubeconfig},
     Client, Config, Resource,
 };
@@ -485,10 +488,16 @@ async fn list_node_pod_stats(context: String) -> Result<Vec<NodePodStats>, Strin
     let client = client_for_context(&context).await?;
 
     let nodes_api: Api<Node> = Api::all(client.clone());
-    let nodes = nodes_api.list(&ListParams::default()).await.map_err(kube_error)?;
+    let nodes = nodes_api
+        .list(&ListParams::default())
+        .await
+        .map_err(kube_error)?;
 
     let pods_api: Api<Pod> = Api::all(client);
-    let pods = pods_api.list(&ListParams::default()).await.map_err(kube_error)?;
+    let pods = pods_api
+        .list(&ListParams::default())
+        .await
+        .map_err(kube_error)?;
 
     let mut pod_counts: HashMap<String, i32> = HashMap::new();
     for pod in &pods.items {
@@ -530,10 +539,7 @@ async fn list_node_pod_stats(context: String) -> Result<Vec<NodePodStats>, Strin
 }
 
 #[tauri::command]
-async fn get_node_workloads(
-    context: String,
-    node_name: String,
-) -> Result<NodeWorkloads, String> {
+async fn get_node_workloads(context: String, node_name: String) -> Result<NodeWorkloads, String> {
     let client = client_for_context(&context).await?;
 
     // All pods scheduled on this node
@@ -545,7 +551,10 @@ async fn get_node_workloads(
 
     // All ReplicaSets to resolve their Deployment owners
     let rs_api: Api<ReplicaSet> = Api::all(client.clone());
-    let all_rs = rs_api.list(&ListParams::default()).await.map_err(kube_error)?;
+    let all_rs = rs_api
+        .list(&ListParams::default())
+        .await
+        .map_err(kube_error)?;
     let rs_map: HashMap<(String, String), ReplicaSet> = all_rs
         .items
         .into_iter()
@@ -576,8 +585,10 @@ async fn get_node_workloads(
                     found_controller = true;
                     let rs_key = (ns.clone(), owner.name.clone());
                     if let Some(rs) = rs_map.get(&rs_key) {
-                        if let Some(dep_owner) =
-                            rs.owner_references().iter().find(|o| o.kind == "Deployment")
+                        if let Some(dep_owner) = rs
+                            .owner_references()
+                            .iter()
+                            .find(|o| o.kind == "Deployment")
                         {
                             deployment_refs.insert((ns.clone(), dep_owner.name.clone()));
                         } else {
@@ -1030,11 +1041,15 @@ async fn start_workload_log_stream(
                     }
                     Err(error) => {
                         let error_str = error.to_string();
-                        let line = if previous && error_str.contains("previous terminated container") {
-                            format!("No previous container logs available for \"{}\"", container_name)
-                        } else {
-                            format!("unable to open log stream: {}", error)
-                        };
+                        let line =
+                            if previous && error_str.contains("previous terminated container") {
+                                format!(
+                                    "No previous container logs available for \"{}\"",
+                                    container_name
+                                )
+                            } else {
+                                format!("unable to open log stream: {}", error)
+                            };
                         let _ = app_handle.emit(
                             "workload-log",
                             LogLine {
@@ -1087,7 +1102,10 @@ async fn create_job_from_cronjob(
         .as_ref()
         .and_then(|m| m.annotations.clone())
         .unwrap_or_default();
-    annotations.insert("cronjob.kubernetes.io/instantiate".to_string(), "manual".to_string());
+    annotations.insert(
+        "cronjob.kubernetes.io/instantiate".to_string(),
+        "manual".to_string(),
+    );
 
     let mut job = Job::default();
     job.metadata.name = Some(job_name);
@@ -1154,15 +1172,24 @@ async fn list_workload_events(
             .collect();
 
         for rs_name in &owned_rs {
-            let rs_selector = format!("involvedObject.kind=ReplicaSet,involvedObject.name={}", rs_name);
-            if let Ok(rs_list) = event_api.list(&ListParams::default().fields(&rs_selector)).await {
+            let rs_selector = format!(
+                "involvedObject.kind=ReplicaSet,involvedObject.name={}",
+                rs_name
+            );
+            if let Ok(rs_list) = event_api
+                .list(&ListParams::default().fields(&rs_selector))
+                .await
+            {
                 events.extend(rs_list.items.into_iter().map(event_summary));
             }
         }
 
         // Pods owned by any of those ReplicaSets
         let pod_api: Api<Pod> = Api::namespaced(client.clone(), &namespace);
-        let all_pods = pod_api.list(&ListParams::default()).await.map_err(kube_error)?;
+        let all_pods = pod_api
+            .list(&ListParams::default())
+            .await
+            .map_err(kube_error)?;
         let owned_pods: Vec<String> = all_pods
             .items
             .iter()
@@ -1176,7 +1203,10 @@ async fn list_workload_events(
 
         for pod_name in owned_pods {
             let pod_selector = format!("involvedObject.kind=Pod,involvedObject.name={}", pod_name);
-            if let Ok(pod_list) = event_api.list(&ListParams::default().fields(&pod_selector)).await {
+            if let Ok(pod_list) = event_api
+                .list(&ListParams::default().fields(&pod_selector))
+                .await
+            {
                 events.extend(pod_list.items.into_iter().map(event_summary));
             }
         }
@@ -1185,7 +1215,10 @@ async fn list_workload_events(
     // For StatefulSets and DaemonSets, collect events from owned Pods
     if kind == "StatefulSet" || kind == "DaemonSet" {
         let pod_api: Api<Pod> = Api::namespaced(client.clone(), &namespace);
-        let all_pods = pod_api.list(&ListParams::default()).await.map_err(kube_error)?;
+        let all_pods = pod_api
+            .list(&ListParams::default())
+            .await
+            .map_err(kube_error)?;
         let owned_pods: Vec<String> = all_pods
             .items
             .iter()
@@ -1199,7 +1232,10 @@ async fn list_workload_events(
 
         for pod_name in owned_pods {
             let pod_selector = format!("involvedObject.kind=Pod,involvedObject.name={}", pod_name);
-            if let Ok(pod_list) = event_api.list(&ListParams::default().fields(&pod_selector)).await {
+            if let Ok(pod_list) = event_api
+                .list(&ListParams::default().fields(&pod_selector))
+                .await
+            {
                 events.extend(pod_list.items.into_iter().map(event_summary));
             }
         }
@@ -1314,11 +1350,13 @@ fn hydrate_login_shell_environment() {
             shell.as_str()
         };
 
+        // Import the whole login-shell environment, not just a few variables:
+        // exec credential plugins (e.g. gke-gcloud-auth-plugin, aws, az) rely on
+        // things like CLOUDSDK_*, AWS_*, GOOGLE_APPLICATION_CREDENTIALS and
+        // python paths, which a GUI-launched app does not inherit.
         let Ok(output) = Command::new(shell)
-            .args([
-                "-lc",
-                "printf '%s\\0%s\\0%s' \"$HOME\" \"$KUBECONFIG\" \"$PATH\"",
-            ])
+            .args(["-lc", "env -0"])
+            .stdin(std::process::Stdio::null())
             .output()
         else {
             return;
@@ -1328,15 +1366,25 @@ fn hydrate_login_shell_environment() {
             return;
         }
 
-        let values = output
-            .stdout
-            .split(|byte| *byte == 0)
-            .map(|value| String::from_utf8_lossy(value).trim().to_string())
-            .collect::<Vec<_>>();
+        const SKIP: [&str; 6] = [
+            "PWD",
+            "OLDPWD",
+            "SHLVL",
+            "_",
+            "TERM_SESSION_ID",
+            "SHELL_SESSIONS_DISABLE",
+        ];
 
-        set_env_if_present("HOME", values.first());
-        set_env_if_present("KUBECONFIG", values.get(1));
-        set_env_if_present("PATH", values.get(2));
+        for entry in output.stdout.split(|byte| *byte == 0) {
+            let entry = String::from_utf8_lossy(entry);
+            let Some((key, value)) = entry.split_once('=') else {
+                continue;
+            };
+            if key.is_empty() || SKIP.contains(&key) || key.starts_with("XPC_") {
+                continue;
+            }
+            set_env_if_present(key, Some(&value.to_string()));
+        }
     });
 }
 
@@ -1455,7 +1503,9 @@ async fn workload_details_from_deployment(
         .and_then(|spec| spec.template.spec.as_ref());
     let container_diagnostics = pod_spec.map(container_diagnostics_for).unwrap_or_default();
     let default_service_account = pod_spec.map(uses_default_service_account).unwrap_or(true);
-    let (host_network, host_pid, host_ipc) = pod_spec.map(host_namespace_flags).unwrap_or((false, false, false));
+    let (host_network, host_pid, host_ipc) = pod_spec
+        .map(host_namespace_flags)
+        .unwrap_or((false, false, false));
     let (pods, placements) = pods_for(client.clone(), &namespace, &selector).await?;
     let node_zone = node_zone_map(client.clone()).await?;
     let spread_verdict = classify_spread(&placements, &node_zone);
@@ -1555,7 +1605,9 @@ async fn workload_details_from_stateful_set(
         .and_then(|spec| spec.template.spec.as_ref());
     let container_diagnostics = pod_spec.map(container_diagnostics_for).unwrap_or_default();
     let default_service_account = pod_spec.map(uses_default_service_account).unwrap_or(true);
-    let (host_network, host_pid, host_ipc) = pod_spec.map(host_namespace_flags).unwrap_or((false, false, false));
+    let (host_network, host_pid, host_ipc) = pod_spec
+        .map(host_namespace_flags)
+        .unwrap_or((false, false, false));
     let claim_templates: Vec<PersistentVolumeClaim> = stateful_set
         .spec
         .as_ref()
@@ -1581,7 +1633,8 @@ async fn workload_details_from_stateful_set(
         pods,
         jobs: Vec::new(),
         services: services_for(client.clone(), &namespace, &template_labels).await?,
-        pvcs: pvcs_for_stateful_set(client, &namespace, pod_spec, &claim_templates, &pod_names).await?,
+        pvcs: pvcs_for_stateful_set(client, &namespace, pod_spec, &claim_templates, &pod_names)
+            .await?,
         config_warnings,
         service_type: None,
         cluster_ip: None,
@@ -1662,7 +1715,9 @@ async fn workload_details_from_daemon_set(
         .and_then(|spec| spec.template.spec.as_ref());
     let container_diagnostics = pod_spec.map(container_diagnostics_for).unwrap_or_default();
     let default_service_account = pod_spec.map(uses_default_service_account).unwrap_or(true);
-    let (host_network, host_pid, host_ipc) = pod_spec.map(host_namespace_flags).unwrap_or((false, false, false));
+    let (host_network, host_pid, host_ipc) = pod_spec
+        .map(host_namespace_flags)
+        .unwrap_or((false, false, false));
     let (pods, _placements) = pods_for(client.clone(), &namespace, &selector).await?;
     let has_previous_logs = pods.iter().any(|p| p.has_previous_logs);
     Ok(WorkloadDetails {
@@ -1725,9 +1780,12 @@ fn pod_details(pod: Pod, namespace: String, status: &str) -> WorkloadDetails {
         .chain(container_statuses.iter())
         .collect();
 
-    let has_previous_logs = all_statuses
-        .iter()
-        .any(|cs| cs.last_state.as_ref().map(|s| s.terminated.is_some()).unwrap_or(false));
+    let has_previous_logs = all_statuses.iter().any(|cs| {
+        cs.last_state
+            .as_ref()
+            .map(|s| s.terminated.is_some())
+            .unwrap_or(false)
+    });
 
     let containers = all_statuses
         .iter()
@@ -1763,7 +1821,11 @@ fn pod_details(pod: Pod, namespace: String, status: &str) -> WorkloadDetails {
                 containers: ready,
                 restarts: cs.restart_count,
                 status: container_status,
-                has_previous_logs: cs.last_state.as_ref().map(|s| s.terminated.is_some()).unwrap_or(false),
+                has_previous_logs: cs
+                    .last_state
+                    .as_ref()
+                    .map(|s| s.terminated.is_some())
+                    .unwrap_or(false),
                 restart_reason,
             }
         })
@@ -1854,9 +1916,7 @@ fn service_details(service: Service, namespace: String) -> WorkloadDetails {
 
     let internal_traffic_policy = spec.and_then(|s| s.internal_traffic_policy.clone());
 
-    let ip_families = spec
-        .and_then(|s| s.ip_families.clone())
-        .unwrap_or_default();
+    let ip_families = spec.and_then(|s| s.ip_families.clone()).unwrap_or_default();
 
     let service_selector = spec
         .and_then(|s| s.selector.clone())
@@ -1939,10 +1999,7 @@ fn pvc_details(pvc: PersistentVolumeClaim, namespace: String) -> WorkloadDetails
         .and_then(|s| s.capacity.as_ref())
         .and_then(|c| c.get("storage"))
         .map(|q| q.0.clone());
-    let storage_class = pvc
-        .spec
-        .as_ref()
-        .and_then(|s| s.storage_class_name.clone());
+    let storage_class = pvc.spec.as_ref().and_then(|s| s.storage_class_name.clone());
     let access_modes = pvc
         .spec
         .as_ref()
@@ -2047,10 +2104,7 @@ async fn jobs_for_cron_job(
     cron_job_name: &str,
 ) -> Result<Vec<ResourceSummary>, String> {
     let api: Api<Job> = Api::namespaced(client, namespace);
-    let jobs = api
-        .list(&ListParams::default())
-        .await
-        .map_err(kube_error)?;
+    let jobs = api.list(&ListParams::default()).await.map_err(kube_error)?;
 
     Ok(jobs
         .items
@@ -2111,7 +2165,10 @@ async fn pods_for(
                 .and_then(|s| s.container_statuses.as_ref())
                 .map(|statuses| {
                     statuses.iter().any(|cs| {
-                        cs.last_state.as_ref().map(|s| s.terminated.is_some()).unwrap_or(false)
+                        cs.last_state
+                            .as_ref()
+                            .map(|s| s.terminated.is_some())
+                            .unwrap_or(false)
                     })
                 })
                 .unwrap_or(false);
@@ -2147,7 +2204,10 @@ async fn pods_for(
     Ok(pods.into_iter().unzip())
 }
 
-fn classify_spread(placements: &[Option<String>], node_zone: &HashMap<String, String>) -> Option<String> {
+fn classify_spread(
+    placements: &[Option<String>],
+    node_zone: &HashMap<String, String>,
+) -> Option<String> {
     let nodes: Vec<&String> = placements.iter().filter_map(|p| p.as_ref()).collect();
 
     if nodes.len() <= 1 {
@@ -2467,10 +2527,7 @@ async fn start_port_forward(
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .map_err(|e| format!("Failed to bind local port: {}", e))?;
-    let actual_port = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .port();
+    let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
     let id = format!(
         "{}-{}-{}-{}",
@@ -2535,10 +2592,7 @@ async fn start_port_forward(
 }
 
 #[tauri::command]
-fn stop_port_forward(
-    port_forwards: State<'_, PortForwards>,
-    id: String,
-) -> Result<(), String> {
+fn stop_port_forward(port_forwards: State<'_, PortForwards>, id: String) -> Result<(), String> {
     let Ok(mut forwards) = port_forwards.0.lock() else {
         return Ok(());
     };
@@ -2617,7 +2671,9 @@ async fn start_service_port_forward(
                 .as_ref()
                 .and_then(|s| s.conditions.as_ref())
                 .is_some_and(|conds| {
-                    conds.iter().any(|c| c.type_ == "Ready" && c.status == "True")
+                    conds
+                        .iter()
+                        .any(|c| c.type_ == "Ready" && c.status == "True")
                 })
         })
         .ok_or("No ready pod found for this service")?;
@@ -2628,10 +2684,7 @@ async fn start_service_port_forward(
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .map_err(|e| format!("Failed to bind local port: {}", e))?;
-    let actual_port = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .port();
+    let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
     let id = format!(
         "{}-{}-{}-{}",
@@ -2725,7 +2778,17 @@ async fn start_exec_session(
     let sessions_arc = exec_sessions.0.clone();
     let sid_cleanup = session_id.clone();
     let task = tauri::async_runtime::spawn(async move {
-        run_exec_session(app, client, namespace_task, pod_name_task, container_task, sid, stdin_rx, resize_rx).await;
+        run_exec_session(
+            app,
+            client,
+            namespace_task,
+            pod_name_task,
+            container_task,
+            sid,
+            stdin_rx,
+            resize_rx,
+        )
+        .await;
         // Auto-remove when the session ends naturally (abort skips this code)
         if let Ok(mut s) = sessions_arc.lock() {
             s.remove(&sid_cleanup);
@@ -2946,7 +3009,12 @@ fn event_summary(event: CoreEvent) -> EventSummary {
         .last_timestamp
         .as_ref()
         .map(|time| age(time.0.timestamp()))
-        .or_else(|| event.event_time.as_ref().map(|time| age(time.0.timestamp())))
+        .or_else(|| {
+            event
+                .event_time
+                .as_ref()
+                .map(|time| age(time.0.timestamp()))
+        })
         .or_else(|| {
             event
                 .first_timestamp
@@ -2983,7 +3051,11 @@ fn custom_resource_columns(resource: &CrdResource, show_namespace: bool) -> Vec<
     columns
 }
 
-fn custom_resource_row(resource: &CrdResource, object: DynamicObject, show_namespace: bool) -> Vec<String> {
+fn custom_resource_row(
+    resource: &CrdResource,
+    object: DynamicObject,
+    show_namespace: bool,
+) -> Vec<String> {
     let value = serde_json::to_value(&object).unwrap_or_default();
     let mut row = if resource.scope == "Namespaced" && show_namespace {
         vec![
@@ -3419,7 +3491,11 @@ fn node_summary(node: Node) -> ResourceSummary {
     ResourceSummary {
         name: node.name_any(),
         namespace: None,
-        ready: if version.is_empty() { None } else { Some(version) },
+        ready: if version.is_empty() {
+            None
+        } else {
+            Some(version)
+        },
         status: status.to_string(),
         age: age_for(&node),
         kind: "Node".to_string(),
@@ -3432,11 +3508,7 @@ fn replica_set_summary(item: ReplicaSet, kind: &'static str) -> ResourceSummary 
         .as_ref()
         .and_then(|s| s.ready_replicas)
         .unwrap_or(0);
-    let desired = item
-        .spec
-        .as_ref()
-        .and_then(|s| s.replicas)
-        .unwrap_or(0);
+    let desired = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
     workload_summary(item, kind, ready, desired)
 }
 
@@ -3593,11 +3665,20 @@ fn open_release_url(url: String) -> Result<(), String> {
         return Err("Invalid URL".to_string());
     }
     #[cfg(target_os = "macos")]
-    Command::new("open").arg(&url).spawn().map_err(|e| e.to_string())?;
+    Command::new("open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     #[cfg(target_os = "linux")]
-    Command::new("xdg-open").arg(&url).spawn().map_err(|e| e.to_string())?;
+    Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
-    Command::new("cmd").args(["/C", "start", "", &url]).spawn().map_err(|e| e.to_string())?;
+    Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .spawn()
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
