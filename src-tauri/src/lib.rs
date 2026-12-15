@@ -892,14 +892,30 @@ async fn get_workload_details(
             let api: Api<Job> = Api::namespaced(client, &namespace);
             let job = api.get(&name).await.map_err(kube_error)?;
             let status = job_summary(job.clone(), "Job").status;
-            Ok(generic_details(job, "Job", namespace, &status, None))
+            let images = job
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.template.spec.as_ref())
+                .map(container_images)
+                .unwrap_or_default();
+            let mut details = generic_details(job, "Job", namespace, &status, None);
+            details.images = images;
+            Ok(details)
         }
         "CronJob" => {
             let api: Api<CronJob> = Api::namespaced(client.clone(), &namespace);
             let cron_job = api.get(&name).await.map_err(kube_error)?;
             let jobs = jobs_for_cron_job(client, &namespace, &name).await?;
+            let images = cron_job
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.job_template.spec.as_ref())
+                .and_then(|spec| spec.template.spec.as_ref())
+                .map(container_images)
+                .unwrap_or_default();
             let mut details = generic_details(cron_job, "CronJob", namespace, "Active", None);
             details.jobs = jobs;
+            details.images = images;
             Ok(details)
         }
         "Pod" => {
