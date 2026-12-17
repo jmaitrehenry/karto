@@ -1361,47 +1361,142 @@ fn hydrate_login_shell_environment() {
     IMPORTED.get_or_init(|| {
         let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
         let shell = if shell.trim().is_empty() {
-            "/bin/zsh"
+            "/bin/zsh".to_string()
         } else {
-            shell.as_str()
+            shell
         };
 
-        // Import the whole login-shell environment, not just a few variables:
+        // Import the whole shell environment, not just a few variables:
         // exec credential plugins (e.g. gke-gcloud-auth-plugin, aws, az) rely on
         // things like CLOUDSDK_*, AWS_*, GOOGLE_APPLICATION_CREDENTIALS and
         // python paths, which a GUI-launched app does not inherit.
-        let Ok(output) = Command::new(shell)
-            .args(["-lc", "env -0"])
-            .stdin(std::process::Stdio::null())
-            .output()
-        else {
-            return;
-        };
+        //
+        // Prefer an interactive login shell (`-ilc`): many installers (including
+        // the Google Cloud SDK) add their PATH entries to ~/.zshrc / ~/.bashrc,
+        // which a plain login shell (`-lc`) does not read. Fall back to `-lc`
+        // if the interactive shell fails or hangs.
+        let entries = read_shell_environment(&shell, "-ilc")
+            .or_else(|| read_shell_environment(&shell, "-lc"));
 
-        if !output.status.success() {
-            return;
-        }
+        if let Some(entries) = entries {
+            const SKIP: [&str; 6] = [
+                "PWD",
+                "OLDPWD",
+                "SHLVL",
+                "_",
+                "TERM_SESSION_ID",
+                "SHELL_SESSIONS_DISABLE",
+            ];
 
-        const SKIP: [&str; 6] = [
-            "PWD",
-            "OLDPWD",
-            "SHLVL",
-            "_",
-            "TERM_SESSION_ID",
-            "SHELL_SESSIONS_DISABLE",
-        ];
-
-        for entry in output.stdout.split(|byte| *byte == 0) {
-            let entry = String::from_utf8_lossy(entry);
-            let Some((key, value)) = entry.split_once('=') else {
-                continue;
-            };
-            if key.is_empty() || SKIP.contains(&key) || key.starts_with("XPC_") {
-                continue;
+            for (key, value) in entries {
+                if key.is_empty() || SKIP.contains(&key.as_str()) || key.starts_with("XPC_") {
+                    continue;
+                }
+                set_env_if_present(&key, Some(&value));
             }
-            set_env_if_present(key, Some(&value.to_string()));
         }
+
+        append_known_tool_paths();
     });
+}
+
+/// Runs `$SHELL <flags> 'env -0'` and returns the variables it prints.
+/// Output is preceded by a marker so anything the shell's rc files print
+/// to stdout is ignored. Gives up after a few seconds.
+fn read_shell_environment(shell: &str, flags: &str) -> Option<Vec<(String, String)>> {
+    use std::{
+        io::Read,
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const MARKER: &str = "__KARTO_ENV_START__";
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    let script = format!("printf '\\0{MARKER}\\0'; command env -0");
+    let mut child = Command::new(shell)
+        .args([flags, script.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    // Read stdout on another thread so a chatty rc file can't fill the pipe
+    // and block the shell while we wait on it.
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = stdout.read_to_end(&mut buffer);
+        buffer
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < TIMEOUT => thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+
+    let output = reader.join().ok()?;
+    if !status.success() {
+        return None;
+    }
+
+    let mut parts = output.split(|byte| *byte == 0);
+    parts.find(|part| *part == MARKER.as_bytes())?;
+
+    let entries: Vec<(String, String)> = parts
+        .filter_map(|entry| {
+            let entry = String::from_utf8_lossy(entry);
+            let (key, value) = entry.split_once('=')?;
+            Some((key.to_string(), value.to_string()))
+        })
+        .collect();
+
+    (!entries.is_empty()).then_some(entries)
+}
+
+/// Appends common install locations of exec credential plugins to PATH when
+/// they exist and are not already present, in case the shell import missed them.
+fn append_known_tool_paths() {
+    let home = env::var_os("HOME").map(std::path::PathBuf::from);
+    let mut candidates: Vec<std::path::PathBuf> = vec![
+        "/opt/homebrew/share/google-cloud-sdk/bin".into(),
+        "/usr/local/share/google-cloud-sdk/bin".into(),
+        "/usr/lib/google-cloud-sdk/bin".into(),
+        "/snap/bin".into(),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+    ];
+    if let Some(home) = home {
+        candidates.push(home.join("google-cloud-sdk/bin"));
+    }
+
+    let mut paths: Vec<std::path::PathBuf> = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default();
+
+    let mut changed = false;
+    for candidate in candidates {
+        if candidate.is_dir() && !paths.contains(&candidate) {
+            paths.push(candidate);
+            changed = true;
+        }
+    }
+
+    if changed {
+        if let Ok(joined) = env::join_paths(paths) {
+            env::set_var("PATH", joined);
+        }
+    }
 }
 
 fn set_env_if_present(key: &str, value: Option<&String>) {
